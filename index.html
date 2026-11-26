@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en" data-mode="night">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Aurora Tracker</title>
+  <meta name="description" content="Can you see the aurora from where you are tonight? Live NOAA aurora model, Kp forecast, solar wind, cloud cover, darkness and moon for your exact location.">
+  <meta name="theme-color" content="#0c1633">
+  <meta name="color-scheme" content="dark">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Aurora">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="preconnect" href="https://services.swpc.noaa.gov" crossorigin>
+  <link rel="preconnect" href="https://api.open-meteo.com" crossorigin>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,300..800&display=swap">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body data-level="wait">
+  <header class="bar">
+    <button id="placeBtn" class="place" type="button" aria-haspopup="dialog" aria-label="Change location">
+      <span class="place-text">
+        <span id="placeName" class="place-name">Fairbanks</span>
+        <span id="placeSub" class="place-sub"></span>
+      </span>
+      <svg class="chev" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <div class="bar-actions">
+      <button id="locateBtn" class="icon-btn" type="button" aria-label="Use my location" title="Use my location">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="2.2" fill="currentColor"/><path d="M12 1.5v3.5M12 19v3.5M1.5 12H5M19 12h3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      </button>
+      <button id="redBtn" class="icon-btn" type="button" aria-pressed="false" aria-label="Red light mode, keeps your night vision" title="Red light mode">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero" aria-labelledby="verdictTitle">
+      <div class="verdict">
+        <h1 id="verdictTitle" aria-live="polite">Checking the sky…</h1>
+        <p id="verdictDetail" class="lede">Fetching the latest aurora forecast from NOAA.</p>
+        <button id="useLocation" class="cta" type="button" hidden>Check my location</button>
+        <p class="fresh"><span id="freshness">Loading live data…</span> <button id="refreshBtn" class="link-btn" type="button">Refresh</button></p>
+        <p id="dataNote" class="data-note" hidden></p>
+      </div>
+
+      <figure class="map-wrap">
+        <canvas id="map" role="img" aria-label="Polar map of the auroral oval from NOAA's OVATION model, with your location and the area of sky you can see."></canvas>
+        <figcaption>
+          <span class="key"><i class="key-glow" aria-hidden="true"></i>Aurora probability, brighter is likelier</span>
+          <span class="key"><i class="key-ring" aria-hidden="true"></i>Aurora inside the ring can be seen from your spot</span>
+          <span id="mapReadout" class="readout">Tap the map to check another spot.</span>
+        </figcaption>
+      </figure>
+
+      <div class="figures">
+        <div class="figure">
+          <p class="fig-val" id="figAurora">–</p>
+          <p class="fig-label">Aurora in view</p>
+          <p class="fig-sub" id="figAuroraSub">NOAA OVATION model</p>
+        </div>
+        <div class="figure">
+          <p class="fig-val" id="figCloud">–</p>
+          <p class="fig-label">Cloud cover</p>
+          <p class="fig-sub" id="figCloudSub">Loading forecast</p>
+        </div>
+        <div class="figure">
+          <p class="fig-val fig-word" id="figSky">–</p>
+          <p class="fig-label">Sky</p>
+          <p class="fig-sub" id="figSkySub"></p>
+        </div>
+      </div>
+    </section>
+
+    <aside id="alert" class="alert" hidden>
+      <p id="alertText"></p>
+      <p class="alert-meta"><span id="alertTime"></span> <a href="https://www.swpc.noaa.gov/products/alerts-watches-and-warnings" rel="noopener">See all alerts</a></p>
+    </aside>
+
+    <section class="band" aria-labelledby="tonightTitle">
+      <h2 id="tonightTitle">Tonight, hour by hour</h2>
+      <p id="tonightLede" class="lede"></p>
+      <div id="tonightChart" class="chart"></div>
+      <p class="legend">
+        <span class="key"><i class="sw sw-bar" aria-hidden="true"></i>Viewing score, 0 to 100</span>
+        <span class="key"><i class="sw sw-cloud" aria-hidden="true"></i>Cloud, brighter is cloudier</span>
+        <span class="key"><i class="sw sw-sky" aria-hidden="true"></i>Daylight and twilight</span>
+      </p>
+      <details><summary>Show as a table</summary><div id="tonightTable" class="scroll"></div></details>
+    </section>
+
+    <div class="pair">
+      <section class="band" aria-labelledby="spaceTitle">
+        <h2 id="spaceTitle">Space weather right now</h2>
+        <p id="spaceLede" class="lede"></p>
+        <div class="stats">
+          <div class="stat"><p class="stat-val" id="kpNow">–</p><p class="stat-label">Kp index</p><p class="stat-sub" id="kpNowSub"></p></div>
+          <div class="stat"><p class="stat-val"><span id="bzNow">–</span><small> nT</small></p><p class="stat-label">Bz, magnetic field</p><p class="stat-sub" id="bzSub"></p></div>
+          <div class="stat"><p class="stat-val"><span id="speedNow">–</span><small> km/s</small></p><p class="stat-label">Solar wind speed</p><p class="stat-sub" id="speedSub"></p></div>
+          <div class="stat"><p class="stat-val"><span id="densNow">–</span><small> /cm³</small></p><p class="stat-label">Density</p><p class="stat-sub">Protons</p></div>
+        </div>
+        <p id="kpNeed" class="note"></p>
+        <div class="spark-wrap">
+          <p class="spark-title">Bz, last 3 hours. Southward (negative) Bz lets solar wind energy in.</p>
+          <div id="bzChart" class="chart chart-spark"></div>
+        </div>
+      </section>
+
+      <section class="band" aria-labelledby="spotsTitle">
+        <h2 id="spotsTitle">Aurora hot spots right now</h2>
+        <p class="lede">Ranked by aurora in view, darkness and cloud this minute. Tap one to check it.</p>
+        <ul id="spots" class="spots"></ul>
+      </section>
+    </div>
+
+    <div class="pair">
+      <section class="band" aria-labelledby="daysTitle">
+        <h2 id="daysTitle">Next 3 days</h2>
+        <p id="daysLede" class="lede"></p>
+        <div id="daysChart" class="chart"></div>
+        <p class="legend">
+          <span class="key"><i class="sw sw-enough" aria-hidden="true"></i>Forecast, enough for you</span>
+          <span class="key"><i class="sw sw-under" aria-hidden="true"></i>Forecast, not enough</span>
+          <span class="key"><i class="sw sw-past" aria-hidden="true"></i>Already happened</span>
+          <span class="key"><i class="sw sw-night" aria-hidden="true"></i>Dark at your spot</span>
+        </p>
+      </section>
+
+      <section class="band" aria-labelledby="monthTitle">
+        <h2 id="monthTitle">Next 27 days</h2>
+        <p id="monthLede" class="lede"></p>
+        <div id="monthChart" class="chart"></div>
+        <p class="legend">
+          <span class="key"><i class="sw sw-enough" aria-hidden="true"></i>Largest Kp expected that day</span>
+          <span class="key"><i class="sw sw-moon" aria-hidden="true"></i>New moon, darkest skies</span>
+        </p>
+      </section>
+    </div>
+
+    <section class="band season" aria-labelledby="seasonTitle">
+      <h2 id="seasonTitle">What’s different in the 2026–27 season</h2>
+      <div class="notes">
+        <div>
+          <h3>Past the peak, not past the storms</h3>
+          <p>Solar Cycle 25 peaked in October 2024, and sunspot numbers have been falling through 2026. That doesn’t end the big shows: severe G4 storms on November 11–12, 2025 and January 19–20, 2026 pushed aurora over much of North America and Europe. In this phase, fast wind from coronal holes drives many displays, and those holes come back around every 27 days, so the 27-day outlook is worth checking.</p>
+        </div>
+        <div>
+          <h3>A new spacecraft watching the solar wind</h3>
+          <p>NOAA’s SOLAR-1 became the main real-time solar wind monitor on June 10, 2026, with NASA’s ACE as backup. NOAA stopped using DSCOVR data on June 30, 2026. The Bz and speed readings above come from whichever spacecraft NOAA marks as active.</p>
+        </div>
+        <div>
+          <h3>Rebuilt on NOAA’s new data feeds</h3>
+          <p>NOAA changed the format of its Kp feeds in March 2026 and retired its old solar wind files at the end of April. This version reads the new feeds, and works out magnetic latitude with the IGRF-14 field model for 2025–2030.</p>
+        </div>
+        <div>
+          <h3>Plan around the moon</h3>
+          <p>Coming new moons: <span id="moons"></span>. The few nights around each are the darkest. Activity also tends to rise around the equinoxes, so late February to early April is a good window.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="band how" aria-labelledby="howTitle">
+      <h2 id="howTitle">How this works</h2>
+      <div class="notes">
+        <div>
+          <h3>Aurora in view</h3>
+          <p>NOAA’s OVATION model, refreshed every few minutes, gives the chance of visible aurora on a one-degree grid. Aurora glows 100 to 300 km up, so it can show on your horizon from several hundred kilometres away. The app takes the strongest aurora within about 800 km of you, giving less weight to aurora that would sit low on the horizon.</p>
+        </div>
+        <div>
+          <h3>Tonight’s viewing score</h3>
+          <p>Each hour combines the Kp forecast against the Kp your spot needs, closeness to magnetic midnight (when activity peaks), darkness, cloud cover and moonlight. It’s a guide, not a promise: activity can flare up with little warning, so check back when the score is close.</p>
+        </div>
+        <div>
+          <h3>The Kp you need</h3>
+          <p>Estimated from your geomagnetic latitude. It’s a rule of thumb: it runs a little optimistic in Europe and a little cautious in Australia and New Zealand, and a dark spot with a clear view toward the pole beats a bright town every time.</p>
+        </div>
+        <div>
+          <h3>Your location</h3>
+          <p>Stays in your browser. It’s only sent, rounded to about a kilometre, to the weather and place-name services so they can look up your forecast.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p>Data from <a href="https://www.swpc.noaa.gov/" rel="noopener">NOAA Space Weather Prediction Center</a> (OVATION, Kp, SOLAR-1 and ACE solar wind, 27-day outlook), <a href="https://open-meteo.com/" rel="noopener">Open-Meteo</a> (clouds and place search), <a href="https://www.bigdatacloud.com/" rel="noopener">BigDataCloud</a> (place names) and Natural Earth coastlines. Not affiliated with NOAA.</p>
+    <p class="foot-row"><button id="unitsBtn" class="link-btn" type="button">Switch to °F</button> <span>Aurora Tracker, 2026–27 edition</span></p>
+  </footer>
+
+  <dialog id="placeDialog" aria-labelledby="dialogTitle">
+    <div class="dialog-head">
+      <h2 id="dialogTitle">Check a place</h2>
+      <button id="dialogClose" class="icon-btn" type="button" aria-label="Close">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <button id="dialogLocate" class="cta wide" type="button">Use my current location</button>
+    <form id="searchForm" role="search">
+      <label for="searchInput">Town or city</label>
+      <input id="searchInput" type="search" autocomplete="off" placeholder="Anchorage, Tromsø, Duluth…" enterkeyhint="search">
+    </form>
+    <ul id="searchResults" class="results"></ul>
+    <p class="picks-label">Popular aurora spots</p>
+    <div id="quickPicks" class="chips"></div>
+  </dialog>
+
+  <div id="tip" class="tip" role="tooltip" hidden></div>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
