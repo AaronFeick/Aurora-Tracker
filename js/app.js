@@ -39,6 +39,7 @@ const state = {
   mode: store.get('mode', 'night'),
   ovation: null, kpNow: null, forecast: [], bz: null, speed: null, density: null, outlook: null, alert: null,
   weather: null, spotWeather: null,
+  favs: store.get('favorites', []), favWeather: new Map(), favAt: 0,
   errors: {}, loading: { space: true, weather: true }, spaceAt: 0, weatherAt: 0, locating: false,
 };
 
@@ -212,8 +213,7 @@ function locate({ silent = false } = {}) {
 
 // ---------- the model for "now" and "tonight" ----------
 
-function weatherAt(t) {
-  const hrs = state.weather?.hourly;
+function weatherIn(hrs, t) {
   if (!hrs?.length) return null;
   let best = null, bestD = Infinity;
   for (const h of hrs) { const d = Math.abs(h.t - t); if (d < bestD) { bestD = d; best = h; } }
@@ -237,12 +237,13 @@ function nowModel() {
   return { now, sun, moon, illum, mag, view, w, cloudEff, darkStart, darkEnd, midnight, needH: kpForHorizon(mag.absMlat), needO: kpForOverhead(mag.absMlat) };
 }
 
-function tonightHours(m) {
-  const { lat, lon } = state.place;
+/** Hour-by-hour viewing score from now (or dusk) to dawn for any place. */
+function nightRows(place, hourly, nowView = null, now = new Date()) {
+  const { lat, lon } = place;
   const hour = 3600000;
-  let start = Math.floor(m.now / hour) * hour;
-  if (m.sun.altitude > -6) {
-    const dusk = sunCrossings(m.now, lat, lon, -6, 26).find((c) => !c.rising);
+  let start = Math.floor(now / hour) * hour;
+  if (sunPosition(now, lat, lon).altitude > -6) {
+    const dusk = sunCrossings(now, lat, lon, -6, 26).find((c) => !c.rising);
     if (dusk) start = Math.floor(dusk.date / hour) * hour - hour;
   }
   const dawn = sunCrossings(new Date(start + hour), lat, lon, -6, 26).find((c) => c.rising);
@@ -257,11 +258,11 @@ function tonightHours(m) {
     const illum = moonIllumination(mid).fraction;
     const ctx = magneticContext(lat, lon, mid);
     const block = kpAt(state.forecast, mid);
-    const weather = weatherAt(mid.valueOf());
-    const isNow = m.now >= t && m.now < t + hour;
+    const weather = weatherIn(hourly, mid.valueOf());
+    const isNow = now >= t && now < t + hour;
     const score = hourScore({
       kp: block?.kp ?? null, absMlat: ctx.absMlat, mlt: ctx.mlt, sunAlt, weather, illum, moonAlt,
-      nowView: isNow && m.view ? m.view.view : null,
+      nowView: isNow ? nowView : null,
     });
     rows.push({ t: new Date(t), sunAlt, moonAlt, illum, kp: block?.kp ?? null, weather, score, isNow });
   }
@@ -284,6 +285,37 @@ function bestWindow(rows) {
     if (left >= right) a--; else b++;
   }
   return { top, from: rows[a].t, to: new Date(rows[b].t.valueOf() + 3600000) };
+}
+
+/** Right-now status for a place from the aurora grid, darkness and current cloud. */
+function quickStatus(p, cur) {
+  const sun = sunPosition(new Date(), p.lat, p.lon).altitude;
+  const view = state.ovation ? auroraInView(state.ovation.grid, p.lat, p.lon) : null;
+  const score = view == null ? -1 : view.view * darknessFactor(sun) * clearFactor(cur);
+  const cloudPct = cur?.cloud != null ? Math.round(cur.cloud) : null;
+  const word = view == null ? '–'
+    : sun > 0 ? 'Daylight' : sun > -6 ? 'Twilight'
+      : score >= 30 ? 'Strong' : score >= 14 ? 'Good' : score >= 6 ? 'Fair'
+        : cloudPct != null && cloudPct >= 70 && view.view >= 8 ? 'Cloudy' : 'Quiet';
+  const detail = [view == null ? null : `${Math.round(view.view)}% in view`, cloudPct == null ? null : `${cloudPct}% cloud`].filter(Boolean).join(', ');
+  return { sun, view, score, cloudPct, word, detail, meter: Math.max(0, Math.min(100, (score / 45) * 100)) };
+}
+
+/** A plain-language message for a friend about a place. */
+function friendMessage(p, st, best, zone) {
+  const dir = p.lat >= 0 ? 'north' : 'south';
+  const look = st.view?.bearing != null && st.view.distKm >= 150 ? compassWord(st.view.bearing) : dir;
+  const now = {
+    Strong: `strong aurora likely right now, look ${look}`,
+    Good: `good chance of aurora right now, look ${look}`,
+    Fair: `aurora possible low on the ${dir}ern horizon right now`,
+    Cloudy: 'the aurora is close but clouds are in the way right now',
+    Daylight: 'too light out for aurora right now',
+    Twilight: 'still too light out for aurora right now',
+    Quiet: 'quiet right now',
+  }[st.word] || 'checking conditions';
+  const later = best?.from && best.top.score >= 6 ? `best tonight ${timeStr(best.from, zone)}–${timeStr(best.to, zone)} local time` : null;
+  return `Aurora check for ${p.name || coordStr(p.lat, p.lon)}: ${now}${later ? `; ${later}` : ''}.`;
 }
 
 const scoreWord = (s) => (s >= 45 ? 'a strong chance' : s >= 22 ? 'a good chance' : s >= 8 ? 'a fair chance' : 'a slim chance');
@@ -356,7 +388,7 @@ let map;
 function render() {
   if (!state.place) return;
   const m = nowModel();
-  const rows = tonightHours(m);
+  const rows = nightRows(state.place, state.weather?.hourly, m.view?.view ?? null, m.now);
   const best = bestWindow(rows);
   renderPlace();
   renderHero(m, best);
@@ -365,6 +397,7 @@ function render() {
   renderDays(m);
   renderMonth(m);
   renderSpots();
+  renderFavs();
   renderSeason();
   renderAlert();
   renderFreshness();
@@ -375,6 +408,7 @@ function renderPlace() {
   $('placeName').textContent = state.locating ? 'Finding you…' : p.name || coordStr(p.lat, p.lon);
   $('placeSub').textContent = state.locating ? '' : [p.source === 'gps' ? 'Your location' : p.region, coordStr(p.lat, p.lon)].filter(Boolean).join(', ');
   $('locateBtn').setAttribute('aria-busy', state.locating ? 'true' : 'false');
+  renderPin();
 }
 
 function renderHero(m, best) {
@@ -705,27 +739,195 @@ function renderSpots() {
   const host = $('spots');
   if (!host || !state.place) return;
   const now = new Date();
-  const rows = SPOTS.map((p, i) => {
-    const sun = sunPosition(now, p.lat, p.lon).altitude;
-    const view = state.ovation ? auroraInView(state.ovation.grid, p.lat, p.lon).view : null;
-    const w = state.spotWeather?.[i] ?? null;
-    const score = view == null ? -1 : view * darknessFactor(sun) * clearFactor(w);
-    return { p, sun, view, w, score };
-  }).sort((a, b) => b.score - a.score);
-  host.innerHTML = rows.map(({ p, sun, view, w, score }) => {
-    const cloudPct = w?.cloud != null ? Math.round(w.cloud) : null;
-    const word = view == null ? '–'
-      : sun > -6 ? 'Daylight'
-        : score >= 30 ? 'Strong' : score >= 14 ? 'Good' : score >= 6 ? 'Fair'
-          : cloudPct != null && cloudPct >= 70 && view >= 8 ? 'Cloudy' : 'Quiet';
-    const detail = [view == null ? null : `${Math.round(view)}% in view`, cloudPct == null ? null : `${cloudPct}% cloud`].filter(Boolean).join(', ');
-    const meter = Math.max(0, Math.min(100, (score / 45) * 100));
-    return `<li><button class="spot" data-name="${esc(p.name)}">
+  const rows = SPOTS.map((p, i) => ({ p, st: quickStatus(p, state.spotWeather?.[i] ?? null) })).sort((a, b) => b.st.score - a.st.score);
+  host.innerHTML = rows.map(({ p, st }) => `<li><button class="spot" data-name="${esc(p.name)}">
       <span class="spot-name">${esc(p.name)}<small>${esc(p.region)}, ${esc(timeStr(now, p.tz))}</small></span>
-      <span class="spot-meter" aria-hidden="true"><i style="width:${meter.toFixed(0)}%"></i></span>
-      <span class="spot-val">${esc(word)}<small>${esc(detail)}</small></span>
-    </button></li>`;
+      <span class="spot-meter" aria-hidden="true"><i style="width:${st.meter.toFixed(0)}%"></i></span>
+      <span class="spot-val">${esc(st.word)}<small>${esc(st.detail)}</small></span>
+    </button></li>`).join('');
+}
+
+// ---------- your places (pinned favourites) ----------
+
+const MAX_FAVS = 12;
+const placeId = (p) => `${(+p.lat).toFixed(2)},${(+p.lon).toFixed(2)}`;
+const isPinned = (p) => !!p && state.favs.some((f) => f.id === placeId(p));
+const findFav = (id) => state.favs.find((f) => f.id === id);
+const STAR = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 3.2l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>';
+const SHARE = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 15V3.5M7.5 8L12 3.5 16.5 8M5 12.5V19a1.5 1.5 0 001.5 1.5h11A1.5 1.5 0 0019 19v-6.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+let redrawResults = null;
+function saveFavs() {
+  store.set('favorites', state.favs);
+  renderPin();
+  renderFavs();
+  renderDialogFavs();
+  if (redrawResults) redrawResults();
+}
+
+function pinPlace(p) {
+  const id = placeId(p);
+  if (findFav(id)) return true;
+  if (state.favs.length >= MAX_FAVS) { toast(`You can pin up to ${MAX_FAVS} places. Unpin one first.`); return false; }
+  const name = p.name || coordStr(p.lat, p.lon);
+  state.favs.push({ id, name, region: p.region || '', lat: +(+p.lat).toFixed(2), lon: +(+p.lon).toFixed(2), tz: p.tz || null });
+  saveFavs();
+  loadFavWeather();
+  toast(`Pinned ${name}. It’s in Your places now.`);
+  return true;
+}
+
+function unpinPlace(id) {
+  const f = findFav(id);
+  if (!f) return;
+  state.favs = state.favs.filter((x) => x.id !== id);
+  state.favWeather.delete(id);
+  saveFavs();
+  toast(`Unpinned ${f.name}.`);
+}
+
+function renamePlace(id) {
+  const f = findFav(id);
+  if (!f) return;
+  let name = null;
+  try { name = window.prompt('Name this place', f.name); } catch { /* prompt blocked */ }
+  if (name == null) return;
+  name = name.trim().slice(0, 40);
+  if (!name) return;
+  f.name = name;
+  if (state.place && placeId(state.place) === id) { state.place.name = name; store.set('place', state.place); renderPlace(); map.set({ label: name }); }
+  saveFavs();
+}
+
+function openFav(id) {
+  const f = findFav(id);
+  if (f) setPlace({ ...f, source: 'fav' });
+}
+
+function parseCurrent(c) {
+  return c ? { cloud: c.cloud_cover, low: c.cloud_cover_low, mid: c.cloud_cover_mid, high: c.cloud_cover_high } : null;
+}
+function parseHourly(h) {
+  return h?.time ? h.time.map((t, i) => ({ t: t * 1000, cloud: h.cloud_cover[i], low: h.cloud_cover_low[i], mid: h.cloud_cover_mid[i], high: h.cloud_cover_high[i] })) : [];
+}
+
+async function loadFavWeather() {
+  const favs = state.favs.slice();
+  if (!favs.length) { renderFavs(); return; }
+  const fields = 'cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high';
+  const q = new URLSearchParams({
+    latitude: favs.map((f) => f.lat.toFixed(2)).join(','), longitude: favs.map((f) => f.lon.toFixed(2)).join(','),
+    current: fields, hourly: fields, forecast_days: '3', timezone: 'auto', timeformat: 'unixtime',
+  });
+  try {
+    const j = await getJSON(`https://api.open-meteo.com/v1/forecast?${q}`);
+    const list = Array.isArray(j) ? j : [j];
+    list.forEach((r, i) => {
+      const f = favs[i];
+      if (!f) return;
+      state.favWeather.set(f.id, { tz: r.timezone, current: parseCurrent(r.current), hourly: parseHourly(r.hourly) });
+      if (!f.tz && r.timezone) f.tz = r.timezone;
+    });
+    store.set('favorites', state.favs);
+  } catch { /* keep what we had; the rows show aurora without cloud */ }
+  state.favAt = Date.now();
+  renderFavs();
+}
+
+function favSummary(f, now = new Date()) {
+  const w = state.favWeather.get(f.id);
+  const zone = w?.tz || f.tz || localTz;
+  const st = quickStatus(f, w?.current ?? null);
+  const best = state.forecast.length ? bestWindow(nightRows(f, w?.hourly, st.view?.view ?? null, now)) : null;
+  return { w, zone, st, best };
+}
+
+function renderPin() {
+  const pinned = isPinned(state.place);
+  const b = $('pinBtn');
+  b.setAttribute('aria-pressed', pinned ? 'true' : 'false');
+  b.setAttribute('aria-label', pinned ? 'Unpin this place' : 'Pin this place to Your places');
+  b.title = pinned ? 'Unpin this place' : 'Pin this place';
+}
+
+function renderFavs() {
+  if (!state.place) return;
+  const has = state.favs.length > 0;
+  $('favEmpty').hidden = has;
+  $('favPinCurrent').textContent = `Pin ${state.place.name || 'this place'}`;
+  $('favPinCurrent').hidden = isPinned(state.place);
+  $('favLede').hidden = !has;
+  const strip = $('favStrip');
+  strip.hidden = !has;
+  if (!has) { $('favList').innerHTML = ''; strip.innerHTML = ''; return; }
+  const now = new Date();
+  const currentId = placeId(state.place);
+  const rows = state.favs.map((f) => ({ f, ...favSummary(f, now) }));
+  $('favList').innerHTML = rows.map(({ f, zone, st, best }) => {
+    const bestText = best?.from && best.top.score >= 6 ? `Best tonight ${timeStr(best.from, zone)} to ${timeStr(best.to, zone)}` : best ? 'Slim chances tonight' : '';
+    const meta = [f.id === currentId ? 'On screen now' : null, f.region, timeStr(now, zone)].filter(Boolean).join(', ');
+    return `<li class="fav">
+      <button type="button" class="fav-open" data-id="${esc(f.id)}">
+        <span class="spot-name">${esc(f.name)}<small>${esc(meta)}</small></span>
+        <span class="spot-val">${esc(st.word)}<small>${esc(st.detail)}</small></span>
+        <span class="spot-meter" aria-hidden="true"><i style="width:${st.meter.toFixed(0)}%"></i></span>
+        <span class="fav-best">${esc(bestText)}</span>
+      </button>
+      <button type="button" class="icon-btn fav-share" data-id="${esc(f.id)}" aria-label="Tell a friend about ${esc(f.name)}" title="Tell a friend">${SHARE}</button>
+    </li>`;
   }).join('');
+  strip.innerHTML = rows.map(({ f, st }) => `<button type="button" class="fav-chip${f.id === currentId ? ' is-on' : ''}" data-id="${esc(f.id)}" data-word="${esc(st.word.toLowerCase())}"${f.id === currentId ? ' aria-current="true"' : ''}>
+      <i aria-hidden="true"></i><span>${esc(f.name)}</span><small>${esc(st.word)}</small></button>`).join('');
+}
+
+function renderDialogFavs() {
+  const wrap = $('dialogFavsWrap');
+  wrap.hidden = state.favs.length === 0;
+  $('dialogFavs').innerHTML = state.favs.map((f) => `<li class="row">
+      <button type="button" class="result" data-id="${esc(f.id)}">${esc(f.name)}<small>${esc(f.region || coordStr(f.lat, f.lon))}</small></button>
+      <button type="button" class="icon-btn small fav-rename" data-id="${esc(f.id)}" aria-label="Rename ${esc(f.name)}" title="Rename"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></button>
+      <button type="button" class="icon-btn small fav-remove" data-id="${esc(f.id)}" aria-label="Unpin ${esc(f.name)}" title="Unpin"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+    </li>`).join('');
+}
+
+/** Link that opens the app on a place. */
+function linkFor(p) {
+  const u = new URL(location.href);
+  u.search = '';
+  u.hash = '';
+  u.searchParams.set('lat', (+p.lat).toFixed(2));
+  u.searchParams.set('lon', (+p.lon).toFixed(2));
+  if (p.name) u.searchParams.set('name', p.name);
+  if (p.region) u.searchParams.set('region', p.region);
+  return u.toString();
+}
+
+async function shareMessage(text, url) {
+  if (navigator.share) {
+    try { await navigator.share({ title: 'Aurora check', text, url }); return; } catch (e) { if (e?.name === 'AbortError') return; }
+  }
+  const all = `${text} ${url}`;
+  try {
+    await navigator.clipboard.writeText(all);
+    toast('Message copied. Paste it into a text to your friend.');
+  } catch {
+    try { window.prompt('Copy this message for your friend:', all); } catch { toast(all); }
+  }
+}
+
+function shareCurrent() {
+  const p = state.place;
+  const st = quickStatus(p, state.weather?.current ?? null);
+  const m = nowModel();
+  const best = bestWindow(nightRows(p, state.weather?.hourly, m.view?.view ?? null, m.now));
+  shareMessage(friendMessage(p, st, best, tz()), linkFor(p));
+}
+
+function shareFav(id) {
+  const f = findFav(id);
+  if (!f) return;
+  const { st, best, zone } = favSummary(f);
+  shareMessage(friendMessage(f, st, best, zone), linkFor(f));
 }
 
 function renderSeason() {
@@ -750,6 +952,7 @@ function openSearch() {
   $('searchResults').innerHTML = '';
   $('searchInput').value = '';
   renderQuickPicks();
+  renderDialogFavs();
   if (typeof dlg.showModal === 'function') dlg.showModal(); else dlg.setAttribute('open', '');
   setTimeout(() => $('searchInput').focus(), 50);
 }
@@ -765,20 +968,36 @@ let searchTimer, searchSeq = 0;
 async function runSearch(q) {
   const seq = ++searchSeq;
   const out = $('searchResults');
+  redrawResults = null;
   if (q.trim().length < 2) { out.innerHTML = ''; return; }
   out.innerHTML = '<li class="muted">Searching…</li>';
   try {
     const j = await getJSON(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q.trim())}&count=8&language=en&format=json`);
     if (seq !== searchSeq) return;
     const res = j.results ?? [];
-    out.innerHTML = res.length
-      ? res.map((r, i) => `<li><button type="button" class="result" data-i="${i}">${esc(r.name)}<small>${esc([r.admin1, r.country].filter(Boolean).join(', '))}</small></button></li>`).join('')
-      : '<li class="muted">No places found. Try a nearby town.</li>';
+    const asPlace = (r) => ({ lat: r.latitude, lon: r.longitude, name: r.name, region: [r.admin1, r.country].filter(Boolean).join(', '), tz: r.timezone });
+    const draw = () => {
+      out.innerHTML = res.length
+        ? res.map((r, i) => {
+          const pinned = isPinned(asPlace(r));
+          return `<li class="row"><button type="button" class="result" data-i="${i}">${esc(r.name)}<small>${esc([r.admin1, r.country].filter(Boolean).join(', '))}</small></button>
+            <button type="button" class="icon-btn small pin-toggle" data-i="${i}" aria-pressed="${pinned}" aria-label="${pinned ? 'Unpin' : 'Pin'} ${esc(r.name)}" title="${pinned ? 'Unpin' : 'Pin to Your places'}">${STAR}</button></li>`;
+        }).join('')
+        : '<li class="muted">No places found. Try a nearby town.</li>';
+    };
+    draw();
+    redrawResults = draw;
     out.onclick = (e) => {
+      const pin = e.target.closest('.pin-toggle');
+      if (pin) {
+        const pl = asPlace(res[+pin.dataset.i]);
+        if (isPinned(pl)) unpinPlace(placeId(pl)); else pinPlace(pl);
+        draw();
+        return;
+      }
       const b = e.target.closest('.result');
       if (!b) return;
-      const r = res[+b.dataset.i];
-      setPlace({ lat: r.latitude, lon: r.longitude, name: r.name, region: [r.admin1, r.country].filter(Boolean).join(', '), tz: r.timezone, source: 'search' });
+      setPlace({ ...asPlace(res[+b.dataset.i]), source: 'search' });
       closeSearch();
     };
   } catch {
@@ -808,6 +1027,31 @@ function init() {
   applyMode();
 
   $('placeBtn').addEventListener('click', openSearch);
+  $('pinBtn').addEventListener('click', () => {
+    if (isPinned(state.place)) unpinPlace(placeId(state.place)); else pinPlace(state.place);
+  });
+  $('shareBtn').addEventListener('click', shareCurrent);
+  $('favPinCurrent').addEventListener('click', () => pinPlace(state.place));
+  $('favList').addEventListener('click', (e) => {
+    const sh = e.target.closest('.fav-share');
+    if (sh) { shareFav(sh.dataset.id); return; }
+    const b = e.target.closest('.fav-open');
+    if (!b) return;
+    openFav(b.dataset.id);
+    window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  });
+  $('favStrip').addEventListener('click', (e) => {
+    const b = e.target.closest('.fav-chip');
+    if (b) openFav(b.dataset.id);
+  });
+  $('dialogFavs').addEventListener('click', (e) => {
+    const rn = e.target.closest('.fav-rename');
+    if (rn) { renamePlace(rn.dataset.id); return; }
+    const rm = e.target.closest('.fav-remove');
+    if (rm) { unpinPlace(rm.dataset.id); return; }
+    const b = e.target.closest('.result');
+    if (b) { openFav(b.dataset.id); closeSearch(); }
+  });
   $('locateBtn').addEventListener('click', () => locate());
   $('useLocation').addEventListener('click', () => locate());
   $('dialogLocate').addEventListener('click', () => { closeSearch(); locate(); });
@@ -836,7 +1080,7 @@ function init() {
     loadWeather();
   });
   $('unitsBtn').textContent = state.units === 'imperial' ? 'Switch to °C' : 'Switch to °F';
-  $('refreshBtn').addEventListener('click', () => { loadSpace(); loadWeather(); loadSpotWeather(); });
+  $('refreshBtn').addEventListener('click', () => { loadSpace(); loadWeather(); loadSpotWeather(); loadFavWeather(); });
   document.addEventListener('scroll', hideTip, { passive: true });
 
   let resizeTimer, lastWidth = 0;
@@ -849,11 +1093,25 @@ function init() {
   });
   ro.observe(document.querySelector('main'));
 
+  // a shared link (?lat=..&lon=..&name=..) opens that place
+  const params = new URLSearchParams(location.search);
+  const pLat = parseFloat(params.get('lat'));
+  const pLon = parseFloat(params.get('lon'));
+  const linked = Number.isFinite(pLat) && Number.isFinite(pLon) && Math.abs(pLat) <= 90 && Math.abs(pLon) <= 180
+    ? { lat: pLat, lon: pLon, name: (params.get('name') || '').trim().slice(0, 60), region: (params.get('region') || '').trim().slice(0, 80), source: 'link' }
+    : null;
+  if (params.has('lat') || params.has('lon')) {
+    try { history.replaceState(null, '', location.pathname + location.hash); } catch { /* not allowed here */ }
+  }
+
   const saved = state.place;
-  if (!saved) setPlace({ ...SPOTS[0], source: 'default' }, { save: false });
+  if (linked) {
+    setPlace(linked);
+    toast(`Showing ${linked.name || 'a spot'} from a shared link. Tap the star to pin it.`);
+  } else if (!saved) setPlace({ ...SPOTS[0], source: 'default' }, { save: false });
   else { render(); loadWeather(); }
 
-  const wantsGps = !saved || saved.source === 'gps' || saved.source === 'default';
+  const wantsGps = !linked && (!saved || saved.source === 'gps' || saved.source === 'default');
   if (wantsGps && navigator.geolocation) {
     if (navigator.permissions?.query) {
       navigator.permissions.query({ name: 'geolocation' }).then((p) => { if (p.state !== 'denied') locate({ silent: true }); }).catch(() => locate({ silent: true }));
@@ -862,12 +1120,13 @@ function init() {
 
   loadSpace();
   loadSpotWeather();
+  loadFavWeather();
   loadLand();
 
   setInterval(() => {
     if (document.visibilityState !== 'visible') return;
     if (Date.now() - state.spaceAt > 5 * 60000) loadSpace();
-    if (Date.now() - state.weatherAt > 30 * 60000) { loadWeather(); loadSpotWeather(); }
+    if (Date.now() - state.weatherAt > 30 * 60000) { loadWeather(); loadSpotWeather(); loadFavWeather(); }
     render();
   }, 60000);
   document.addEventListener('visibilitychange', () => {

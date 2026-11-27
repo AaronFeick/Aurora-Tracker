@@ -15,6 +15,8 @@ It's a static site: plain HTML, CSS and JavaScript modules with no build step an
 - **Space weather right now**: Kp, solar wind Bz, speed and density from the spacecraft NOAA marks as active (SOLAR-1, with ACE as backup), plus how long until it reaches Earth.
 - **Next 3 days and next 27 days**: NOAA's Kp forecast and outlook against the Kp your location needs, with new moons marked.
 - **Aurora hot spots**: Fairbanks, Yellowknife, Tromsø, Abisko, Reykjavík and others ranked by live conditions. Tap one to switch to it.
+- **Your places**: pin spots with the star (home, the cabin, a friend's town) and they're waiting every time you open the page, as a row of chips at the top and a list with each one's status right now and its best hours tonight. Rename or unpin them in the place search.
+- **Tell a friend**: share any place's status as a text, with a link that opens the app right on that spot (for example `?lat=46.78&lon=-92.10&name=Duluth`). Uses your phone's share sheet, or copies the message on desktop.
 - **NOAA geomagnetic watches and warnings** from the last 36 hours.
 - **Red light mode** to keep your night vision outside, °C/°F, and "Add to Home Screen" support.
 
@@ -26,6 +28,7 @@ The April 2026 version broke when NOAA changed its data feeds. This rebuild:
 - Gets solar wind from **`json/rtsw/rtsw_mag_1m.json` and `rtsw_wind_1m.json`**, replacing the `products/solar-wind/*` files NOAA retired on April 30, 2026. It follows the `active` flag, so it picks up **SOLAR-1** (operational since June 10, 2026) and falls back to ACE. DSCOVR data ended June 30, 2026.
 - Uses the **IGRF-14** geomagnetic pole (2025–2030) for magnetic latitude and magnetic local time.
 - Adds the hourly tonight timeline, the 27-day outlook, live clouds for the hot spots, tap-the-map, red light mode and the installable app manifest.
+- Adds pinned places and share-with-a-friend links.
 - Explains the season: Solar Cycle 25 peaked in October 2024, but the declining phase still brings big storms (G4 on November 11–12, 2025 and January 19–20, 2026).
 
 ## Data sources
@@ -93,4 +96,5 @@ tests/                node --test suites
 
 - The "Kp you need" is a rule of thumb from geomagnetic latitude. It runs a little optimistic in Europe and a little cautious in Australia and New Zealand.
 - The hourly score is a guide. Substorms can light up the sky with little warning, so check back when it's close.
+- Pinned places are stored in your browser (localStorage), so they're per device and per browser.
 - Not affiliated with NOAA. If a feed is down, the page says which one and keeps showing everything else.

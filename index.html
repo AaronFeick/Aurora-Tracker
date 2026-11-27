@@ -30,6 +30,9 @@
       <svg class="chev" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
     </button>
     <div class="bar-actions">
+      <button id="pinBtn" class="icon-btn pin-btn" type="button" aria-pressed="false" aria-label="Pin this place to Your places" title="Pin this place">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 3.2l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+      </button>
       <button id="locateBtn" class="icon-btn" type="button" aria-label="Use my location" title="Use my location">
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="2.2" fill="currentColor"/><path d="M12 1.5v3.5M12 19v3.5M1.5 12H5M19 12h3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
       </button>
@@ -38,13 +41,20 @@
       </button>
     </div>
   </header>
+  <nav id="favStrip" class="fav-strip" aria-label="Your places" hidden></nav>
 
   <main>
     <section class="hero" aria-labelledby="verdictTitle">
       <div class="verdict">
         <h1 id="verdictTitle" aria-live="polite">Checking the sky…</h1>
         <p id="verdictDetail" class="lede">Fetching the latest aurora forecast from NOAA.</p>
-        <button id="useLocation" class="cta" type="button" hidden>Check my location</button>
+        <div class="cta-row">
+          <button id="useLocation" class="cta" type="button" hidden>Check my location</button>
+          <button id="shareBtn" class="ghost" type="button">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 15V3.5M7.5 8L12 3.5 16.5 8M5 12.5V19a1.5 1.5 0 001.5 1.5h11A1.5 1.5 0 0019 19v-6.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            Tell a friend
+          </button>
+        </div>
         <p class="fresh"><span id="freshness">Loading live data…</span> <button id="refreshBtn" class="link-btn" type="button">Refresh</button></p>
         <p id="dataNote" class="data-note" hidden></p>
       </div>
@@ -81,6 +91,16 @@
       <p id="alertText"></p>
       <p class="alert-meta"><span id="alertTime"></span> <a href="https://www.swpc.noaa.gov/products/alerts-watches-and-warnings" rel="noopener">See all alerts</a></p>
     </aside>
+
+    <section class="band" id="yourPlaces" aria-labelledby="favTitle">
+      <h2 id="favTitle">Your places</h2>
+      <p id="favLede" class="lede">Live conditions at your pinned spots. Tap one to open it, or share it so a friend knows when to look up.</p>
+      <ul id="favList" class="favs"></ul>
+      <div id="favEmpty" class="empty-state" hidden>
+        <p>Pin the places you care about, like home, the cabin or a friend’s town, and they’ll be waiting here every time you open the page. Tap the star at the top, or the star next to any search result.</p>
+        <button id="favPinCurrent" class="ghost" type="button">Pin this place</button>
+      </div>
+    </section>
 
     <section class="band" aria-labelledby="tonightTitle">
       <h2 id="tonightTitle">Tonight, hour by hour</h2>
@@ -200,10 +220,15 @@
       </button>
     </div>
     <button id="dialogLocate" class="cta wide" type="button">Use my current location</button>
+    <div id="dialogFavsWrap" hidden>
+      <p class="picks-label">Your places</p>
+      <ul id="dialogFavs" class="results"></ul>
+    </div>
     <form id="searchForm" role="search">
       <label for="searchInput">Town or city</label>
       <input id="searchInput" type="search" autocomplete="off" placeholder="Anchorage, Tromsø, Duluth…" enterkeyhint="search">
     </form>
+    <p class="search-hint">Tap the star next to a result to pin it.</p>
     <ul id="searchResults" class="results"></ul>
     <p class="picks-label">Popular aurora spots</p>
     <div id="quickPicks" class="chips"></div>
